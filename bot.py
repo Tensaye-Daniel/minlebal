@@ -102,9 +102,61 @@ async def start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     user(update.effective_user.id); save()
     await update.message.reply_text(HELP)
 
+async def menu(update, ctx):
+    u = user(update.effective_user.id)
+    lines = [f'{i+1}. {"🌿 " if m["f"] else ""}{m["n"]} - {m["p"]}' for i, m in enumerate(u["menu"])]
+    await update.message.reply_text("Your menu (🌿 = fasting):\n" + "\n".join(lines))
+
+async def add(update, ctx):
+    u = user(update.effective_user.id)
+    t = list(ctx.args); f = False
+    if t and t[-1].lower() in ("f", "fast", "fasting"):
+        f = True; t.pop()
+    try:
+        price = float(t.pop()); name = " ".join(t).strip()
+    except Exception:
+        return await update.message.reply_text("Use: /add Shiro with injera 90 f   (f only if fasting)")
+    if not name:
+        return await update.message.reply_text("Use: /add Shiro with injera 90 f   (f only if fasting)")
+    u["menu"].append({"n": name, "p": price, "f": f}); save()
+    await update.message.reply_text(f'Added {name} ({price}){" 🌿" if f else ""}')
+
+async def remove(update, ctx):
+    u = user(update.effective_user.id)
+    try:
+        m = u["menu"].pop(int(ctx.args[0]) - 1); save()
+        await update.message.reply_text(f'Removed {m["n"]}')
+    except Exception:
+        await update.message.reply_text("Use: /remove 3  (see numbers in /menu)")
+
+async def import_menu(update, ctx):
+    u = user(update.effective_user.id)
+    body = update.message.text.split("\n")[1:]
+    out = []
+    for line in body:
+        p = [x.strip() for x in line.split(",")]
+        try:
+            out.append({"n": p[0], "p": float(p[1]),
+                        "f": len(p) > 2 and p[2].lower() in ("f", "fast", "fasting", "yes", "y", "1")})
+        except Exception:
+            pass
+    if not out:
+        return await update.message.reply_text("Send like:\n/import\nShiro, 90, f\nPasta, 100\nTibs, 220")
+    u["menu"] = out; save()
+    await update.message.reply_text(f"Imported {len(out)} foods. Check with /menu")
+
+async def reset(update, ctx):
+    store.pop(str(update.effective_user.id), None); user(update.effective_user.id); save()
+    await update.message.reply_text("Reset to the Yellow KK menu.")
+
 async def _post_init(app):
     await app.bot.set_my_commands([
         ("start", "welcome and help"),
+        ("menu", "show my menu"),
+        ("add", "add a food"),
+        ("remove", "remove a food"),
+        ("import", "import a whole menu"),
+        ("reset", "reset to default menu"),
         ("help", "show help"),
     ])
 
@@ -118,7 +170,8 @@ async def on_error(update, ctx):
 
 def main():
     app = Application.builder().token(TOKEN).post_init(_post_init).build()
-    for name, fn in [("start", start), ("help", start)]:
+    for name, fn in [("start", start), ("help", start), ("menu", menu), ("add", add),
+                     ("remove", remove), ("import", import_menu), ("reset", reset)]:
         app.add_handler(CommandHandler(name, fn))
     app.add_error_handler(on_error)
     app.run_polling(drop_pending_updates=True)
