@@ -1,7 +1,7 @@
 """Minlebal - Telegram meal picker bot for students."""
-import json, os, logging, sqlite3, threading
-from telegram import Update
-from telegram.ext import Application, CommandHandler, ContextTypes
+import json, os, random, logging, sqlite3, threading
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.ext import Application, CommandHandler, CallbackQueryHandler, ContextTypes
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("minlebal")
@@ -83,6 +83,77 @@ def user(uid):
         "incF": True, "recent": [], "plan": [],
     })
 
+# ---------- planning logic ----------
+def pool_for(u, d):
+    allm = [m for m in u["menu"] if m["n"]]
+    if u["fast"][d]:
+        return [m for m in allm if m["f"]]
+    return allm if u["incF"] else [m for m in allm if not m["f"]]
+
+def pick(pool, cap, prev, used):
+    ok = [m for m in pool if m["p"] <= cap]
+    if not ok:
+        return None
+    c = [m for m in ok if m["n"] != prev and used.get(m["n"], 0) < 2] \
+        or [m for m in ok if m["n"] != prev] or ok
+    weights = [1 + round(m["p"] / max(cap, 1)) for m in c]
+    return random.choices(c, weights)[0]
+
+def generate(u):
+    mpd, left = u["mpd"], u["budget"]
+    pools = [pool_for(u, d) for d in range(7)]
+    for d, p in enumerate(pools):
+        if not p:
+            kind = "fasting" if u["fast"][d] else "non-fasting"
+            return None, f"No {kind} food on your menu for {DAYS[d]}. Use /add to add some."
+    mins = [min(m["p"] for m in p) for p in pools]
+    plan, prev, used = [], None, {}
+    for d in range(7):
+        day = []
+        for s in range(mpd):
+            reserve = (mpd - s - 1) * mins[d] + sum(mpd * mins[k] for k in range(d + 1, 7))
+            slots_left = (7 - d) * mpd - s
+            cap = max(min(left - reserve, left / slots_left * 1.3), mins[d])
+            m = pick(pools[d], cap, prev, used)
+            if m:
+                day.append({"n": m["n"], "p": m["p"]})
+                left -= m["p"]; prev = m["n"]; used[m["n"]] = used.get(m["n"], 0) + 1
+        plan.append(day)
+    return plan, None
+
+def reroll(u, d):
+    plan = u["plan"]
+    other = sum(m["p"] for i, day in enumerate(plan) if i != d for m in day)
+    prev = plan[d - 1][-1]["n"] if d > 0 and plan[d - 1] else None
+    used = {}
+    for i, day in enumerate(plan):
+        if i != d:
+            for m in day:
+                used[m["n"]] = used.get(m["n"], 0) + 1
+    left, day, p = max(u["budget"] - other, 0), [], prev
+    for s in range(u["mpd"]):
+        m = pick(pool_for(u, d), left / (u["mpd"] - s) * 1.5, p, used)
+        if m:
+            day.append({"n": m["n"], "p": m["p"]}); left -= m["p"]; p = m["n"]
+            used[m["n"]] = used.get(m["n"], 0) + 1
+    if day:
+        plan[d] = day
+
+def fmt_plan(u):
+    lines, tot = [], 0
+    for d, day in enumerate(u["plan"]):
+        cost = sum(m["p"] for m in day); tot += cost
+        names = ", ".join(f'{m["n"]} ({m["p"]})' for m in day)
+        lines.append(f'{DAYS[d]}{" 🌿" if u["fast"][d] else ""}: {names} = {cost}')
+    diff = u["budget"] - tot
+    status = f"{diff} left" if diff >= 0 else f"{-diff} over"
+    lines.append(f'\nTotal: {tot} {u["cur"]} of {u["budget"]} ({status})')
+    return "\n".join(lines)
+
+def plan_keyboard():
+    return InlineKeyboardMarkup([[InlineKeyboardButton(f"🎲 {d}", callback_data=f"rr:{i}")
+                                  for i, d in enumerate(DAYS)]])
+
 # ---------- commands ----------
 HELP = (
     "Hi! I am Minlebal 🍽️ - I pick your food so you stop eating the same thing every day.\n\n"
@@ -101,6 +172,31 @@ HELP = (
 async def start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     user(update.effective_user.id); save()
     await update.message.reply_text(HELP)
+
+async def budget(update, ctx):
+    u = user(update.effective_user.id)
+    try:
+        u["budget"] = float(ctx.args[0]); u["budget"] = int(u["budget"]) if u["budget"] == int(u["budget"]) else u["budget"]
+        save(); await update.message.reply_text(f'Budget set to {u["budget"]} {u["cur"]}. Send /plan.')
+    except Exception:
+        await update.message.reply_text("Use: /budget 1000")
+
+async def meals(update, ctx):
+    u = user(update.effective_user.id)
+    if ctx.args and ctx.args[0] in ("1", "2", "3"):
+        u["mpd"] = int(ctx.args[0]); save(); await update.message.reply_text(f'{u["mpd"]} meal(s) per day.')
+    else:
+        await update.message.reply_text("Use: /meals 1   (1, 2 or 3)")
+
+async def fasting(update, ctx):
+    u = user(update.effective_user.id)
+    a = [x.lower() for x in ctx.args]
+    if a == ["all"]: u["fast"] = [1] * 7
+    elif a == ["none"] or not a: u["fast"] = [0] * 7
+    else: u["fast"] = [1 if d.lower() in [x[:3] for x in a] else 0 for d in DAYS]
+    save()
+    days = [DAYS[i] for i in range(7) if u["fast"][i]]
+    await update.message.reply_text("Fasting days: " + (", ".join(days) or "none"))
 
 async def menu(update, ctx):
     u = user(update.effective_user.id)
@@ -149,9 +245,56 @@ async def reset(update, ctx):
     store.pop(str(update.effective_user.id), None); user(update.effective_user.id); save()
     await update.message.reply_text("Reset to the Yellow KK menu.")
 
+async def plan(update, ctx):
+    u = user(update.effective_user.id)
+    p, err = generate(u)
+    if err:
+        return await update.message.reply_text(err)
+    u["plan"] = p; save()
+    await update.message.reply_text(fmt_plan(u), reply_markup=plan_keyboard())
+
+async def top3(update, ctx):
+    u = user(update.effective_user.id)
+    mode, cap = "any", u["budget"] / (7 * u["mpd"]) * 1.3
+    for a in ctx.args:
+        if a.lower() in ("fast", "non"): mode = a.lower()
+        else:
+            try: cap = float(a)
+            except ValueError: pass
+    c = [m for m in u["menu"] if m["p"] <= cap and (mode == "any" or (m["f"] if mode == "fast" else not m["f"]))]
+    if not c:
+        return await update.message.reply_text("Nothing fits. Try a higher max price: /top3 150")
+    def score(m):
+        pen = 0
+        if m["n"] in u["recent"]:
+            # more recently eaten = bigger penalty
+            pen = 1 + u["recent"].index(m["n"]) / max(len(u["recent"]), 1)
+        return 1 - abs(m["p"] - cap * 0.75) / max(cap, 1) - 0.8 * pen + random.random() * 0.35
+    best = sorted(c, key=score, reverse=True)[:3]
+    text = "Top 3 for you:\n" + "\n".join(
+        f'{i+1}. {"🌿 " if m["f"] else ""}{m["n"]} - {m["p"]} {u["cur"]}' for i, m in enumerate(best))
+    kb = InlineKeyboardMarkup([[InlineKeyboardButton(f"I ate #{i+1}", callback_data=f'ate:{u["menu"].index(m)}')
+                                for i, m in enumerate(best)]])
+    await update.message.reply_text(text, reply_markup=kb)
+
+async def button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    q = update.callback_query; await q.answer()
+    u = user(q.from_user.id); kind, val = q.data.split(":"); val = int(val)
+    if kind == "rr" and u["plan"]:
+        reroll(u, val); save()
+        await q.edit_message_text(fmt_plan(u), reply_markup=plan_keyboard())
+    elif kind == "ate" and val < len(u["menu"]):
+        u["recent"] = (u["recent"] + [u["menu"][val]["n"]])[-8:]; save()
+        await q.message.reply_text(f'Noted: {u["menu"][val]["n"]} ✓ I will not suggest it again soon.')
+
 async def _post_init(app):
     await app.bot.set_my_commands([
         ("start", "welcome and help"),
+        ("plan", "plan my week from my budget"),
+        ("top3", "top 3 meals right now"),
+        ("budget", "set weekly budget"),
+        ("meals", "meals per day (1-3)"),
+        ("fasting", "set fasting days"),
         ("menu", "show my menu"),
         ("add", "add a food"),
         ("remove", "remove a food"),
@@ -170,9 +313,11 @@ async def on_error(update, ctx):
 
 def main():
     app = Application.builder().token(TOKEN).post_init(_post_init).build()
-    for name, fn in [("start", start), ("help", start), ("menu", menu), ("add", add),
-                     ("remove", remove), ("import", import_menu), ("reset", reset)]:
+    for name, fn in [("start", start), ("help", start), ("budget", budget), ("meals", meals),
+                     ("fasting", fasting), ("menu", menu), ("add", add), ("remove", remove),
+                     ("import", import_menu), ("reset", reset), ("plan", plan), ("top3", top3)]:
         app.add_handler(CommandHandler(name, fn))
+    app.add_handler(CallbackQueryHandler(button))
     app.add_error_handler(on_error)
     app.run_polling(drop_pending_updates=True)
 
