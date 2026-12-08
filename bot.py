@@ -22,7 +22,7 @@ TOKEN = os.environ.get("BOT_TOKEN")
 if not TOKEN:
     raise SystemExit("BOT_TOKEN is not set. Add it to a .env file or the environment.")
 
-DB = "minlebal.db"
+DB = os.environ.get("DB_PATH", "minlebal.db")
 DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 
 # (name, price, fasting?)  1 = fasting food, 0 = normal food
