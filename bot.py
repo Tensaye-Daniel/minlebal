@@ -26,18 +26,19 @@ DB = os.environ.get("DB_PATH", "minlebal.db")
 DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 
 # (name, price, fasting?)  1 = fasting food, 0 = normal food
+# (name, price, fasting?)  1 = fasting food, 0 = normal food
 DEFAULT = [
-    ("Rice with vegetable", 130, 1), ("Special rice with vegetable", 150, 0),
-    ("Pasta with vegetable", 130, 1), ("Pasta in red", 130, 1), ("Pasta with sauce", 130, 1),
-    ("Egg sandwich", 130, 0), ("Egg crumb", 130, 0), ("Egg sauce", 150, 0),
-    ("Tasty soya", 150, 1), ("Soya in red", 130, 1), ("Special tasty soya", 130, 0),
-    ("Soya with tomato", 130, 0), ("Tomato lightly cooked", 140, 1), ("Tomato sauce", 130, 1),
-    ("Shiro", 130, 1), ("Thick roasted chickpea stew", 130, 1), ("Cabbage with potatoes", 170, 1),
-    ("Fried potatoes", 140, 1), ("Macaroni with egg", 140, 0), ("Macaroni", 150, 1),
-    ("Macaroni with vegetable", 130, 1), ("Special macaroni", 130, 0), ("Injera crumb", 130, 1),
-    ("Mild injera crumb", 130, 1), ("Bread crumb", 130, 1), ("Special crumb", 150, 0),
-    ("Fried mixed vegetables", 150, 1), ("Normal ertib", 80, 1), ("Special ertib with egg", 110, 0),
-    ("Ertib with egg", 100, 0), ("Ertib with avocado", 100, 1),
+    ("ሩዝ በአትክልት", 130, 1), ("ስፔሻል ሩዝ በአትክልት", 150, 0),
+    ("ፓስታ በአትክልት", 130, 1), ("ፓስታ በቀይ", 130, 1), ("ፓስታ በእንቁላል", 150, 0),
+    ("እንቁላል ሳንድዊች", 150, 0), ("እንቁላል ፍርፍር", 130, 0), ("እንቁላል ስልስ", 150, 0),
+    ("ሶያ", 150, 1), ("ሶያ በቀይ", 130, 1), ("ስፔሻል ሶያ", 130, 0),
+    ("ሶያ በቲማቲም", 130, 0), ("ቲማቲም ሰብሰብ", 140, 1), ("ቲማቲም ስልስ", 130, 1),
+    ("ሽሮ", 130, 1), ("ተጋቢኖ", 130, 1), ("ጎመን በድንች", 170, 1),
+    ("ድንች ጥብስ", 140, 1), ("ድንች በእንቁላል", 140, 0), ("መኮሮኒ", 150, 1),
+    ("መኮሮኒ በአትክልት", 130, 1), ("ስፔሻል መኮሮኒ", 130, 0), ("እንጀራ ፍርፍር", 130, 1),
+    ("ፍርፍር በአልጫ", 130, 1), ("ዳቦ ፍርፍር", 130, 1), ("ስፔሻል ፍርፍር", 150, 0),
+    ("አትክልት ጥብስ", 150, 1), ("ኖርማል እርጥብ", 80, 1), ("ስፔሻል እርጥብ በእንቁላል", 110, 0),
+    ("እርጥብ በእንቁላል", 100, 0), ("እርጥብ በአቮካዶ", 100, 1),
 ]
 
 # ---------- storage (SQLite: safe for many users at once) ----------
