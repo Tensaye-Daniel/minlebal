@@ -1,5 +1,5 @@
 """Minlebal - Telegram meal picker bot for students."""
-import json, os, random, logging, sqlite3, threading
+import json, os, random, logging, sqlite3, threading, html
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import Application, CommandHandler, CallbackQueryHandler, ContextTypes
 
@@ -24,21 +24,45 @@ if not TOKEN:
 
 DB = os.environ.get("DB_PATH", "minlebal.db")
 DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+DAY_ALIASES = {
+    "mon": 0, "monday": 0, "ሰኞ": 0,
+    "tue": 1, "tues": 1, "tuesday": 1, "ማክሰኞ": 1,
+    "wed": 2, "weds": 2, "wednesday": 2, "ረቡዕ": 2,
+    "thu": 3, "thur": 3, "thurs": 3, "thursday": 3, "ሐሙስ": 3, "ሀሙስ": 3,
+    "fri": 4, "friday": 4, "ዓርብ": 4, "አርብ": 4,
+    "sat": 5, "saturday": 5, "ቅዳሜ": 5,
+    "sun": 6, "sunday": 6, "እሁድ": 6,
+}
+MENU_VERSION = 2
 
-# (name, price, fasting?)  1 = fasting food, 0 = normal food
 # (name, price, fasting?)  1 = fasting food, 0 = normal food
 DEFAULT = [
     ("ሩዝ በአትክልት", 130, 1), ("ስፔሻል ሩዝ በአትክልት", 150, 0),
     ("ፓስታ በአትክልት", 130, 1), ("ፓስታ በቀይ", 130, 1), ("ፓስታ በእንቁላል", 150, 0),
-    ("እንቁላል ሳንድዊች", 150, 0), ("እንቁላል ፍርፍር", 130, 0), ("እንቁላል ስልስ", 150, 0),
+    ("እንቁላል ሳንድዊች", 150, 0), ("እንቁላል ፍርፍር", 150, 0), ("እንቁላል ስልስ", 150, 0),
     ("ሶያ", 150, 1), ("ሶያ በቀይ", 130, 1), ("ስፔሻል ሶያ", 130, 0),
     ("ሶያ በቲማቲም", 130, 0), ("ቲማቲም ሰብሰብ", 140, 1), ("ቲማቲም ስልስ", 130, 1),
     ("ሽሮ", 130, 1), ("ተጋቢኖ", 130, 1), ("ጎመን በድንች", 170, 1),
-    ("ድንች ጥብስ", 140, 1), ("ድንች በእንቁላል", 140, 0), ("መኮሮኒ", 150, 1),
+    ("ድንች ጥብስ", 140, 1), ("ድንች በእንቁላል", 140, 0), ("መኮሮኒ", 130, 1),
     ("መኮሮኒ በአትክልት", 130, 1), ("ስፔሻል መኮሮኒ", 130, 0), ("እንጀራ ፍርፍር", 130, 1),
     ("ፍርፍር በአልጫ", 130, 1), ("ዳቦ ፍርፍር", 130, 1), ("ስፔሻል ፍርፍር", 150, 0),
     ("አትክልት ጥብስ", 150, 1), ("ኖርማል እርጥብ", 80, 1), ("ስፔሻል እርጥብ በእንቁላል", 110, 0),
     ("እርጥብ በእንቁላል", 100, 0), ("እርጥብ በአቮካዶ", 100, 1),
+]
+
+# English menu from older versions - used to upgrade users who never customized it.
+OLD_DEFAULT = [
+    ("Rice with vegetable", 130, 1), ("Special rice with vegetable", 150, 0),
+    ("Pasta with vegetable", 130, 1), ("Pasta in red", 130, 1), ("Pasta with sauce", 130, 1),
+    ("Egg sandwich", 130, 0), ("Egg crumb", 130, 0), ("Egg sauce", 150, 0),
+    ("Tasty soya", 150, 1), ("Soya in red", 130, 1), ("Special tasty soya", 130, 0),
+    ("Soya with tomato", 130, 0), ("Tomato lightly cooked", 140, 1), ("Tomato sauce", 130, 1),
+    ("Shiro", 130, 1), ("Thick roasted chickpea stew", 130, 1), ("Cabbage with potatoes", 170, 1),
+    ("Fried potatoes", 140, 1), ("Macaroni with egg", 140, 0), ("Macaroni", 150, 1),
+    ("Macaroni with vegetable", 130, 1), ("Special macaroni", 130, 0), ("Injera crumb", 130, 1),
+    ("Mild injera crumb", 130, 1), ("Bread crumb", 130, 1), ("Special crumb", 150, 0),
+    ("Fried mixed vegetables", 150, 1), ("Normal ertib", 80, 1), ("Special ertib with egg", 110, 0),
+    ("Ertib with egg", 100, 0), ("Ertib with avocado", 100, 1),
 ]
 
 # ---------- storage (SQLite: safe for many users at once) ----------
@@ -50,10 +74,37 @@ def _connect():
     conn.execute("CREATE TABLE IF NOT EXISTS users (uid TEXT PRIMARY KEY, data TEXT NOT NULL)")
     return conn
 
+def _is_old_default(menu):
+    if len(menu) != len(OLD_DEFAULT):
+        return False
+    for m, (name, price, fast) in zip(menu, OLD_DEFAULT):
+        try:
+            if (m.get("n") != name or int(m.get("p")) != int(price)
+                    or bool(m.get("f")) != bool(fast)):
+                return False
+        except (TypeError, ValueError):
+            return False
+    return True
+
+def _migrate(data):
+    if data.get("mv", 1) < MENU_VERSION:
+        if _is_old_default(data.get("menu", [])):
+            data["menu"] = [{"n": n, "p": p, "f": bool(f)} for n, p, f in DEFAULT]
+        data["mv"] = MENU_VERSION
+    return data
+
 def _load_all():
     conn = _connect()
     try:
-        return {uid: json.loads(data) for uid, data in conn.execute("SELECT uid, data FROM users")}
+        out, changed = {}, False
+        for uid, data in conn.execute("SELECT uid, data FROM users"):
+            rec = json.loads(data)
+            before = json.dumps(rec, sort_keys=True, ensure_ascii=False)
+            _migrate(rec)
+            if json.dumps(rec, sort_keys=True, ensure_ascii=False) != before:
+                changed = True
+            out[uid] = rec
+        return out, changed
     finally:
         conn.close()
 
@@ -72,16 +123,18 @@ def save():
             conn.close()
 
 try:
-    store = _load_all()
+    store, _changed = _load_all()
 except Exception as exc:
     logger.warning("Could not read database, starting fresh: %s", exc)
-    store = {}
+    store, _changed = {}, False
+if _changed:
+    save()
 
 def user(uid):
     return store.setdefault(str(uid), {
         "menu": [{"n": n, "p": p, "f": bool(f)} for n, p, f in DEFAULT],
         "fast": [0, 0, 1, 0, 1, 0, 0], "budget": 1000, "mpd": 1, "cur": "birr",
-        "incF": True, "recent": [], "plan": [],
+        "incF": True, "recent": [], "plan": [], "mv": MENU_VERSION,
     })
 
 # ---------- planning logic ----------
@@ -144,11 +197,14 @@ def fmt_plan(u):
     lines, tot = [], 0
     for d, day in enumerate(u["plan"]):
         cost = sum(m["p"] for m in day); tot += cost
-        names = ", ".join(f'{m["n"]} ({m["p"]})' for m in day)
-        lines.append(f'{DAYS[d]}{" 🌿" if u["fast"][d] else ""}: {names} = {cost}')
+        label = DAYS[d] + (" 🌿" if u["fast"][d] else "")
+        meals = " + ".join(f'{html.escape(m["n"])} — {m["p"]}' for m in day) or "—"
+        subtotal = f"  ({cost})" if u["mpd"] > 1 else ""
+        lines.append(f"<b>{label}</b>: {meals}{subtotal}")
     diff = u["budget"] - tot
     status = f"{diff} left" if diff >= 0 else f"{-diff} over"
-    lines.append(f'\nTotal: {tot} {u["cur"]} of {u["budget"]} ({status})')
+    lines.append("")
+    lines.append(f'<b>Total:</b> {tot} / {u["budget"]} {u["cur"]} ({status})')
     return "\n".join(lines)
 
 def plan_keyboard():
@@ -160,14 +216,14 @@ HELP = (
     "Hi! I am Minlebal 🍽️ - I pick your food so you stop eating the same thing every day.\n\n"
     "/plan - plan my week from my budget\n"
     "/top3 [fast|non] [maxprice] - top 3 meals right now\n"
-    "/budget 1000 - set weekly budget\n"
+    "/budget 1000 - set weekly budget (commas ok: 1,000)\n"
     "/meals 1 - meals per day (1-3)\n"
-    "/fasting wed fri | all | none - set fasting days\n"
+    "/fasting wed fri | all | none - set fasting days (Amharic days ok)\n"
     "/menu - show my menu\n"
     "/add Shiro with injera 90 f - add food (f = fasting)\n"
     "/remove 3 - remove food number 3\n"
     "/import - paste a whole menu after the command, one per line: name, price, f\n"
-    "/reset - back to the Yellow KK menu"
+    "/reset - back to the default menu"
 )
 
 async def start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
@@ -176,28 +232,57 @@ async def start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 async def budget(update, ctx):
     u = user(update.effective_user.id)
+    if not ctx.args:
+        return await update.message.reply_text(
+            f'Your weekly budget is {u["budget"]} {u["cur"]}. Use /budget 1000 to change it.')
+    raw = ctx.args[0].lower().replace(",", "").replace("ብር", "").replace("birr", "").strip()
     try:
-        u["budget"] = float(ctx.args[0]); u["budget"] = int(u["budget"]) if u["budget"] == int(u["budget"]) else u["budget"]
-        save(); await update.message.reply_text(f'Budget set to {u["budget"]} {u["cur"]}. Send /plan.')
-    except Exception:
-        await update.message.reply_text("Use: /budget 1000")
+        val = float(raw)
+        if val <= 0:
+            raise ValueError
+    except ValueError:
+        return await update.message.reply_text("Use: /budget 1000   (a positive number)")
+    u["budget"] = int(val) if val == int(val) else val
+    save()
+    await update.message.reply_text(
+        f'Weekly budget set to {u["budget"]} {u["cur"]}. Send /plan to see your week.')
 
 async def meals(update, ctx):
     u = user(update.effective_user.id)
-    if ctx.args and ctx.args[0] in ("1", "2", "3"):
-        u["mpd"] = int(ctx.args[0]); save(); await update.message.reply_text(f'{u["mpd"]} meal(s) per day.')
-    else:
-        await update.message.reply_text("Use: /meals 1   (1, 2 or 3)")
+    words = {"1": 1, "2": 2, "3": 3, "one": 1, "two": 2, "three": 3}
+    if not ctx.args:
+        return await update.message.reply_text(
+            f'You have {u["mpd"]} meal(s) per day. Use /meals 1, 2 or 3.')
+    val = words.get(ctx.args[0].lower())
+    if val is None:
+        return await update.message.reply_text("Use: /meals 1   (1, 2 or 3)")
+    u["mpd"] = val; save()
+    await update.message.reply_text(f'{val} meal(s) per day.')
 
 async def fasting(update, ctx):
     u = user(update.effective_user.id)
-    a = [x.lower() for x in ctx.args]
-    if a == ["all"]: u["fast"] = [1] * 7
-    elif a == ["none"] or not a: u["fast"] = [0] * 7
-    else: u["fast"] = [1 if d.lower() in [x[:3] for x in a] else 0 for d in DAYS]
-    save()
-    days = [DAYS[i] for i in range(7) if u["fast"][i]]
-    await update.message.reply_text("Fasting days: " + (", ".join(days) or "none"))
+    a = [x.lower().strip() for x in ctx.args]
+    current = ", ".join(DAYS[i] for i in range(7) if u["fast"][i]) or "none"
+    if not a:
+        return await update.message.reply_text(
+            f'Fasting days: {current}\nUse: /fasting wed fri | all | none')
+    if "all" in a or "everyday" in a:
+        u["fast"] = [1] * 7; save()
+        return await update.message.reply_text("Fasting days: " + ", ".join(DAYS) + " 🌿")
+    if "none" in a or "no" in a:
+        u["fast"] = [0] * 7; save()
+        return await update.message.reply_text("Fasting days: none")
+    days = [0] * 7; matched = []
+    for tok in a:
+        idx = DAY_ALIASES.get(tok)
+        if idx is not None:
+            days[idx] = 1; matched.append(DAYS[idx])
+    if not matched:
+        return await update.message.reply_text(
+            "I didn't recognize any day: " + " ".join(a) +
+            "\nUse day names like: /fasting wed fri  (or ረቡዕ ዓርብ), all, none")
+    u["fast"] = days; save()
+    await update.message.reply_text("Fasting days: " + ", ".join(matched) + " 🌿")
 
 async def menu(update, ctx):
     u = user(update.effective_user.id)
@@ -206,25 +291,39 @@ async def menu(update, ctx):
 
 async def add(update, ctx):
     u = user(update.effective_user.id)
-    t = list(ctx.args); f = False
+    t = [x for x in ctx.args if x.strip()]
+    f = False
     if t and t[-1].lower() in ("f", "fast", "fasting"):
         f = True; t.pop()
-    try:
-        price = float(t.pop()); name = " ".join(t).strip()
-    except Exception:
+    price, price_i = None, -1
+    for i in range(len(t) - 1, -1, -1):
+        raw = t[i].lower().replace(",", "").replace("ብር", "").replace("birr", "").strip()
+        try:
+            price = float(raw); price_i = i; break
+        except ValueError:
+            continue
+    if price is not None:
+        del t[price_i]
+    name = " ".join(t).strip().strip(",").strip()
+    if price is None or not name:
         return await update.message.reply_text("Use: /add Shiro with injera 90 f   (f only if fasting)")
-    if not name:
-        return await update.message.reply_text("Use: /add Shiro with injera 90 f   (f only if fasting)")
+    price = int(price) if price == int(price) else price
     u["menu"].append({"n": name, "p": price, "f": f}); save()
     await update.message.reply_text(f'Added {name} ({price}){" 🌿" if f else ""}')
 
 async def remove(update, ctx):
     u = user(update.effective_user.id)
+    usage = f'Use: /remove 3  (you have {len(u["menu"])} foods, see /menu)'
+    if not ctx.args:
+        return await update.message.reply_text(usage)
     try:
-        m = u["menu"].pop(int(ctx.args[0]) - 1); save()
+        idx = int(ctx.args[0].replace(",", "").strip())
+        if idx < 1:
+            raise ValueError
+        m = u["menu"].pop(idx - 1); save()
         await update.message.reply_text(f'Removed {m["n"]}')
-    except Exception:
-        await update.message.reply_text("Use: /remove 3  (see numbers in /menu)")
+    except (ValueError, IndexError):
+        await update.message.reply_text(usage)
 
 async def import_menu(update, ctx):
     u = user(update.effective_user.id)
