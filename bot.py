@@ -343,7 +343,7 @@ async def import_menu(update, ctx):
 
 async def reset(update, ctx):
     store.pop(str(update.effective_user.id), None); user(update.effective_user.id); save()
-    await update.message.reply_text("Reset to the Yellow KK menu.")
+    await update.message.reply_text("Reset to the default menu.")
 
 async def plan(update, ctx):
     u = user(update.effective_user.id)
@@ -351,7 +351,7 @@ async def plan(update, ctx):
     if err:
         return await update.message.reply_text(err)
     u["plan"] = p; save()
-    await update.message.reply_text(fmt_plan(u), reply_markup=plan_keyboard())
+    await update.message.reply_text(fmt_plan(u), reply_markup=plan_keyboard(), parse_mode="HTML")
 
 async def top3(update, ctx):
     u = user(update.effective_user.id)
@@ -371,18 +371,19 @@ async def top3(update, ctx):
             pen = 1 + u["recent"].index(m["n"]) / max(len(u["recent"]), 1)
         return 1 - abs(m["p"] - cap * 0.75) / max(cap, 1) - 0.8 * pen + random.random() * 0.35
     best = sorted(c, key=score, reverse=True)[:3]
-    text = "Top 3 for you:\n" + "\n".join(
-        f'{i+1}. {"🌿 " if m["f"] else ""}{m["n"]} - {m["p"]} {u["cur"]}' for i, m in enumerate(best))
+    text = "<b>Top 3 for you:</b>\n" + "\n".join(
+        f'{i+1}. {"🌿 " if m["f"] else ""}{html.escape(m["n"])} — {m["p"]} {u["cur"]}'
+        for i, m in enumerate(best))
     kb = InlineKeyboardMarkup([[InlineKeyboardButton(f"I ate #{i+1}", callback_data=f'ate:{u["menu"].index(m)}')
                                 for i, m in enumerate(best)]])
-    await update.message.reply_text(text, reply_markup=kb)
+    await update.message.reply_text(text, reply_markup=kb, parse_mode="HTML")
 
 async def button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query; await q.answer()
     u = user(q.from_user.id); kind, val = q.data.split(":"); val = int(val)
     if kind == "rr" and u["plan"]:
         reroll(u, val); save()
-        await q.edit_message_text(fmt_plan(u), reply_markup=plan_keyboard())
+        await q.edit_message_text(fmt_plan(u), reply_markup=plan_keyboard(), parse_mode="HTML")
     elif kind == "ate" and val < len(u["menu"]):
         u["recent"] = (u["recent"] + [u["menu"][val]["n"]])[-8:]; save()
         await q.message.reply_text(f'Noted: {u["menu"][val]["n"]} ✓ I will not suggest it again soon.')
